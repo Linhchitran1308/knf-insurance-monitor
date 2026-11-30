@@ -1,5 +1,6 @@
 import glob
 import math
+import os
 import pandas as pd
 
 
@@ -81,14 +82,28 @@ def build_nonlife_table(xls):
     merged["loss_ratio_net"] = merged["claims_incurred_net"] / merged["earned_prem_net"]
     return merged
 
+def add_period_columns(table, period):
+    """Add period, year, quarter and line columns; period looks like '2026Q2'."""
+    year, quarter = period.split("Q")
+    table = table.copy()
+    table["period"] = period
+    table["year"] = int(year)
+    table["quarter"] = int(quarter)
+    table["line"] = "non-life"
+    first = ["period", "year", "quarter", "line"]
+    return table[first + [c for c in table.columns if c not in first]]
 
 if __name__ == "__main__":
-    path = glob.glob("data/raw/2026Q2/A_informacje_*.xlsx")[0]
-    xls = pd.ExcelFile(path)
+    for folder in sorted(glob.glob("data/raw/*Q*")):
+        period = os.path.basename(folder)               # e.g. "2026Q2"
+        path = glob.glob(f"{folder}/A_informacje_*.xlsx")[0]
+        xls = pd.ExcelFile(path)
 
-    table = build_nonlife_table(xls)
-    print(table.dtypes)
-    print(table.sort_values("gwp", ascending=False).head())
+        table = build_nonlife_table(xls)
+        table = add_period_columns(table, period)
 
-    market_lr = table["claims_incurred_net"].sum() / table["earned_prem_net"].sum()
-    print(f"Market net loss ratio: {market_lr:.4f}")
+        out = f"data/processed/nonlife_{period}.csv"
+        table.to_csv(out, index=False)
+
+        market_lr = table["claims_incurred_net"].sum() / table["earned_prem_net"].sum()
+        print(f"{period}: {len(table)} insurers, market net LR {market_lr:.4f} -> {out}")
