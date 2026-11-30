@@ -50,17 +50,45 @@ def name_columns(df, companies):
         if len(matches) != 1:
             raise ValueError(f"Column {col}: expected 1 keyword match, got {matches}. Header: {title!r}")
         new_names[col] = matches[0]
-    return companies.rename(columns=new_names)
+
+    companies = companies.rename(columns=new_names)
+    numeric_cols = [col for col in companies.columns if col != "insurer_raw"]
+    companies[numeric_cols] = companies[numeric_cols].apply(pd.to_numeric)
+    return companies
+
+def read_part_a_sheet(xls, wanted):
+    """Find, extract, check and name one Part A sheet."""
+    sheet = find_sheet(xls.sheet_names, wanted)
+    df = pd.read_excel(xls, sheet_name=sheet, header=None)
+    companies, total_row = extract_insurer_rows(df)
+    check_total(companies, total_row)
+    return name_columns(df, companies)
+
+
+def build_nonlife_table(xls):
+    """Merge non-life premiums (A.14) and claims (A.18) and add the net loss ratio."""
+    premiums = read_part_a_sheet(xls, "Tabl.A.14")
+    claims = read_part_a_sheet(xls, "Tabl.A.18")
+
+    merged = pd.merge(premiums, claims, on="insurer_raw", how="outer",
+                      validate="one_to_one", indicator=True)
+
+    unmatched = merged[merged["_merge"] != "both"]
+    if len(unmatched) > 0:
+        raise ValueError(f"Insurers not in both A.14 and A.18:\n{unmatched[['insurer_raw', '_merge']]}")
+
+    merged = merged.drop(columns="_merge")
+    merged["loss_ratio_net"] = merged["claims_incurred_net"] / merged["earned_prem_net"]
+    return merged
 
 
 if __name__ == "__main__":
     path = glob.glob("data/raw/2026Q2/A_informacje_*.xlsx")[0]
     xls = pd.ExcelFile(path)
 
-    for wanted in ["Tabl.A.14", "Tabl.A.18"]:   # note: no trailing dot
-        sheet = find_sheet(xls.sheet_names, wanted)
-        df = pd.read_excel(xls, sheet_name=sheet, header=None)
-        companies, total_row = extract_insurer_rows(df)
-        check_total(companies, total_row)
-        companies = name_columns(df, companies)
-        print(sheet, list(companies.columns))
+    table = build_nonlife_table(xls)
+    print(table.dtypes)
+    print(table.sort_values("gwp", ascending=False).head())
+
+    market_lr = table["claims_incurred_net"].sum() / table["earned_prem_net"].sum()
+    print(f"Market net loss ratio: {market_lr:.4f}")
