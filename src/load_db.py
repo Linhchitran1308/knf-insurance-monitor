@@ -1,28 +1,41 @@
+"""Load the processed CSV files into PostgreSQL (database 'knf')."""
 import glob
 import pandas as pd
 from sqlalchemy import create_engine, text
 
+# Password is read from ~/.pgpass, never written in code
 DB_URL = "postgresql+psycopg2://postgres@localhost:5432/knf"
 
-def read_processed():
-    """ Concatenate all processed CSV files into a single DataFrame. """
-    files = sorted(glob.glob("data/processed/*_*Q*.csv"))
+# table name -> glob pattern of the CSV files that feed it
+TABLE_SOURCES = {
+    "insurer_results": "data/processed/*_*Q*.csv",
+    "class_results": "data/processed/classes/classes_*Q*.csv",
+}
+
+
+def read_processed(pattern):
+    """Concatenate all CSV files matching pattern into one DataFrame."""
+    files = sorted(glob.glob(pattern))
     if not files:
-        raise FileNotFoundError("No processed CSV files found. Run src/parse_part_a.py first.")
+        raise FileNotFoundError(f"No files match {pattern}. Run the parsers first.")
     return pd.concat((pd.read_csv(f) for f in files), ignore_index=True)
 
-def load(df, engine):
-    """ Replace the contents of insurer_results with df (in one transaction). """
-    with engine.begin() as conn:
-        conn.execute(text("TRUNCATE insurer_results"))
-        df.to_sql("insurer_results", conn, if_exists="append", index=False)
+
+def load(df, table, conn):
+    """Replace the contents of table with df."""
+    conn.execute(text(f"TRUNCATE {table}"))
+    df.to_sql(table, conn, if_exists="append", index=False)
 
 
 if __name__ == "__main__":
     engine = create_engine(DB_URL)
-    df = read_processed()
-    load(df, engine)
+    frames = {table: read_processed(pattern) for table, pattern in TABLE_SOURCES.items()}
+
+    with engine.begin() as conn:          # one transaction: all tables load, or none
+        for table, df in frames.items():
+            load(df, table, conn)
 
     with engine.connect() as conn:
-        n = conn.execute(text("SELECT COUNT(*) FROM insurer_results")).scalar()
-    print(f"Loaded {len(df)} rows from CSV; table now has {n} rows")
+        for table, df in frames.items():
+            n = conn.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar()
+            print(f"{table}: loaded {len(df)} rows from CSV; table now has {n} rows")
