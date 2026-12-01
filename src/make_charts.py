@@ -83,18 +83,24 @@ def chart_actual_vs_expected(engine, period):
     plt.close(fig)
 
 
+def latest_year_quarter(engine):
+    row = pd.read_sql("SELECT year, quarter FROM insurer_period ORDER BY period DESC LIMIT 1", engine)
+    return int(row["year"][0]), int(row["quarter"][0])
+
+
 def chart_growth(engine):
-    """H1 vs H1 GWP growth for the 12 largest non-life insurers."""
-    df = pd.read_sql("""
+    """GWP growth, latest vs same period a year earlier, for the 12 largest non-life insurers."""
+    year, q = latest_year_quarter(engine)
+    df = pd.read_sql(f"""
         WITH g AS (
             SELECT insurer,
-                   SUM(gwp) FILTER (WHERE year = 2026) AS g26,
-                   SUM(gwp) FILTER (WHERE year = 2025) AS g25
-            FROM insurer_period WHERE line = 'non-life' AND quarter = 2
+                   SUM(gwp) FILTER (WHERE year = {year})     AS g_cur,
+                   SUM(gwp) FILTER (WHERE year = {year - 1}) AS g_prev
+            FROM insurer_period WHERE line = 'non-life' AND quarter = {q}
             GROUP BY insurer)
-        SELECT insurer, 100 * (g26 / g25 - 1) AS growth
-        FROM g WHERE g25 > 0 AND g26 > 0
-        ORDER BY g26 DESC LIMIT 12""", engine)
+        SELECT insurer, 100 * (g_cur / g_prev - 1) AS growth
+        FROM g WHERE g_prev > 0 AND g_cur > 0
+        ORDER BY g_cur DESC LIMIT 12""", engine)
     df = df.sort_values("growth")
 
     fig, ax = plt.subplots(figsize=(7, 4.4))
@@ -104,7 +110,8 @@ def chart_growth(engine):
         ax.text(v + (0.6 if v >= 0 else -0.6), y, f"{v:+.1f}%", va="center",
                 ha="left" if v >= 0 else "right", color=TEXT, fontsize=9)
     ax.axvline(0, color=TEXT_2, linewidth=1)
-    ax.set_title("GWP growth H1 2025 to H1 2026, 12 largest non-life insurers", loc="left")
+    ax.set_title(f"GWP growth Q{q} {year - 1} to Q{q} {year} (YTD), 12 largest non-life insurers",
+                 loc="left")
     ax.set_xlabel("Change in gross written premium (%)")
     ax.xaxis.grid(True, color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
@@ -117,10 +124,11 @@ def chart_growth(engine):
 
 
 def chart_class_loss_ratio(engine):
-    """Paid loss ratio by class, 2025 vs 2026, for the 8 largest classes."""
-    df = pd.read_sql("""
+    """Paid loss ratio by class, latest vs previous year, for the 8 largest classes."""
+    year, q = latest_year_quarter(engine)
+    df = pd.read_sql(f"""
         SELECT class_name, year, 100 * paid_loss_ratio_gross AS plr, gwp_class
-        FROM class_results WHERE quarter = 2""", engine)
+        FROM class_results WHERE quarter = {q} AND year IN ({year - 1}, {year})""", engine)
     top = (df[df["year"] == df["year"].max()]
            .nlargest(8, "gwp_class")["class_name"].tolist())
     p = df[df["class_name"].isin(top)].pivot(index="class_name", columns="year", values="plr")
@@ -149,12 +157,52 @@ def chart_class_loss_ratio(engine):
     plt.close(fig)
 
 
-if __name__ == "__main__":
+def chart_motor_trend(engine):
+    """Motor claims inflation: average claim paid and paid loss ratio, MTPL vs casco, by year."""
+    df = pd.read_sql("""
+        SELECT year, class_no, avg_claim_paid_pln, 100 * paid_loss_ratio_gross AS plr
+        FROM class_results WHERE class_no IN (3, 10) ORDER BY year""", engine)
+    series = {10: ("MTPL (class 10)", BLUE), 3: ("Own damage / casco (class 3)", ORANGE)}
+    years = sorted(df["year"].unique())
+
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
+    panels = [("avg_claim_paid_pln", "Average claim paid (PLN)", "{:,.0f}"),
+              ("plr", "Gross paid loss ratio (%)", "{:.1f}%")]
+    for ax, (col, title, fmt) in zip(axes, panels):
+        for cls, (label, color) in series.items():
+            d = df[df["class_no"] == cls]
+            ax.plot(d["year"], d[col], color=color, linewidth=2, marker="o", markersize=6, label=label)
+            last = d.iloc[-1]
+            ax.annotate(fmt.format(last[col]), (last["year"], last[col]), xytext=(6, 0),
+                        textcoords="offset points", va="center", fontsize=9, color=TEXT)
+        ax.set_title(title, loc="left")
+        ax.set_xticks(years)
+        ax.set_xticklabels([f"H1 {y}" for y in years])
+        ax.yaxis.grid(True, color=GRID, linewidth=0.8)
+        ax.set_axisbelow(True)
+        ax.set_xlim(min(years) - 0.3, max(years) + 0.6)
+    axes[0].yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=2, frameon=False, bbox_to_anchor=(0.5, -0.05))
+    fig.suptitle("Motor claims inflation (KNF Part D, H1 year-to-date)",
+                 x=0.02, ha="left", fontweight="bold", color=TEXT)
+    fig.tight_layout()
+    fig.savefig(f"{OUT_DIR}/motor_trend.png")
+    plt.close(fig)
+
+
+def make_all(engine):
+    """Draw every chart; returns the latest period shown."""
     os.makedirs(OUT_DIR, exist_ok=True)
-    engine = create_engine(DB_URL)
     period = latest_period(engine)
     chart_market_share(engine, period)
     chart_actual_vs_expected(engine, period)
     chart_growth(engine)
     chart_class_loss_ratio(engine)
+    chart_motor_trend(engine)
+    return period
+
+
+if __name__ == "__main__":
+    make_all(create_engine(DB_URL))
     print(f"Charts written to {OUT_DIR}/")

@@ -33,10 +33,15 @@ def main():
     for folder in folders:
         parse_part_a.parse_period(folder)
         period = os.path.basename(folder)
-        d_path = glob.glob(f"{folder}/D_sprawozdanie*.xlsx")[0]
+        d_path = parse_part_a.find_part_file(folder, "D")
         classes = parse_part_d.build_class_table(pd.ExcelFile(d_path), period)
         classes.to_csv(f"data/processed/classes/classes_{period}.csv", index=False)
 
+    print("    Cross-checking prior-year figures repeated in older files")
+    for folder in folders:
+        for msg in parse_part_a.cross_check_prior_year(folder):
+            if "differs" in msg:
+                print(f"    WARNING {msg}")
     engine = create_engine(load_db.DB_URL)
     print("2/5 Creating tables (sql/schema.sql)")
     run_sql_file(engine, "sql/schema.sql")
@@ -52,12 +57,7 @@ def main():
     run_sql_file(engine, "sql/views.sql")
 
     print("5/5 Drawing charts")
-    os.makedirs(make_charts.OUT_DIR, exist_ok=True)
-    period = make_charts.latest_period(engine)
-    make_charts.chart_market_share(engine, period)
-    make_charts.chart_actual_vs_expected(engine, period)
-    make_charts.chart_growth(engine)
-    make_charts.chart_class_loss_ratio(engine)
+    period = make_charts.make_all(engine)
     print(f"Done. Latest period: {period}. Charts in {make_charts.OUT_DIR}/")
 
 

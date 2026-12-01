@@ -10,7 +10,7 @@ import re
 
 import pandas as pd
 
-from parse_part_a import find_sheet
+from parse_part_a import find_part_file, find_sheet
 
 # Non-life classes from Annex to the Polish Insurance Activity Act (section II)
 CLASS_NAMES = {
@@ -128,7 +128,7 @@ def build_class_table(xls, period):
 if __name__ == "__main__":
     for folder in sorted(glob.glob("data/raw/*Q*")):
         period = os.path.basename(folder)
-        path = glob.glob(f"{folder}/D_sprawozdanie*.xlsx")[0]
+        path = find_part_file(folder, "D")
         table = build_class_table(pd.ExcelFile(path), period)
 
         out = f"data/processed/classes/classes_{period}.csv"
