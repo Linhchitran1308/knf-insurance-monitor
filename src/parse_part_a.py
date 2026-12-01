@@ -93,6 +93,22 @@ def add_period_columns(table, period):
     first = ["period", "year", "quarter", "line"]
     return table[first + [c for c in table.columns if c not in first]]
 
+def add_standard_names(table, mapping_path="data/insurer_mapping.csv"):
+    """Add the standard 'insurer' name next to 'insurer_raw'; raise if a raw name is unmapped."""
+    mapping = pd.read_csv(mapping_path)
+    if mapping["insurer_raw"].duplicated().any():
+        raise ValueError("Duplicate insurer_raw values in the mapping file")
+
+    merged = table.merge(mapping, on="insurer_raw", how="left", validate="many_to_one")
+
+    missing = merged.loc[merged["insurer"].isna(), "insurer_raw"]
+    if len(missing) > 0:
+        raise ValueError(f"Raw insurer names missing from mapping: {missing.tolist()}")
+
+    cols = list(table.columns)
+    i = cols.index("insurer_raw") + 1
+    return merged[cols[:i] + ["insurer"] + cols[i:]]
+
 if __name__ == "__main__":
     for folder in sorted(glob.glob("data/raw/*Q*")):
         period = os.path.basename(folder)               # e.g. "2026Q2"
@@ -101,6 +117,7 @@ if __name__ == "__main__":
 
         table = build_nonlife_table(xls)
         table = add_period_columns(table, period)
+        table = add_standard_names(table)
 
         out = f"data/processed/nonlife_{period}.csv"
         table.to_csv(out, index=False)
