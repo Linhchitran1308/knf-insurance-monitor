@@ -1,5 +1,8 @@
 -- Schema for the KNF insurance market monitor. Amounts are in PLN thousands unless stated.
+-- Views from views.sql depend on the tables, so drop them first
 DROP VIEW IF EXISTS insurer_ae;
+DROP VIEW IF EXISTS insurer_period;
+DROP VIEW IF EXISTS market_period;
 DROP TABLE IF EXISTS insurer_results;
 DROP TABLE IF EXISTS class_results;
 
